@@ -1,0 +1,642 @@
+---
+title: "Group_Project"
+format: html
+editor: visual
+---
+
+## Data Preparation
+
+```{r}
+library(tidyverse)
+
+theme_set(theme_light())
+
+decl <- read_csv(
+  "data/Ven_Declaratives_data.csv"
+)
+
+#to make decl parallel to the data structure of interrogative
+decl <- decl |>
+  mutate(modality = "declarative") 
+
+inter <- read_csv(
+  "data/Ven_Interrogatives_data.csv"
+)
+
+#combine them into one dataset
+f0_raw <- bind_rows(decl, inter)
+
+```
+
+check conditions
+
+```{r}
+f0_raw |>
+  distinct(modality, token_id, voice_type) |>
+  count(modality, voice_type)
+```
+
+### Slope Calculation
+
+$$
+F0_i = \beta_0 + \beta_1 time_i + \epsilon_i
+$$ Define a function to calculate slopes
+
+```{r}
+#this function takes in a list of time points and a list of f0 points. "model" records 3 variables: beta0, beta1 and epsilon. We only need beta1 (slope), so return "coef(model)[2]"
+get_slope <- function(time, f0) {
+  model <- lm(f0 ~ time)
+
+  unname(coef(model)[2]) #without "unname", it would be something like "time:4"; with unname, just return "4"
+}
+```
+
+generate a table that summarizes slopes for all audios
+
+```{r}
+f0_slopes <- f0_raw |>
+  group_by(
+    modality,
+    token_id, #each audio has an unique token_id
+    voice_type,
+    model
+  ) |>
+  summarise(
+    duration_s = first(duration_s), 
+
+    global_slope = get_slope(  #call the defined function here
+      t_norm,
+      f0_st #semitone
+    ),
+
+    final_slope = get_slope(
+      t_norm[t_norm >= 0.8],  #align with the original study, take the last three time steps
+      f0_st[t_norm >= 0.8]
+    ),
+
+    .groups = "drop"
+  )
+```
+
+a quick look at the slope table
+
+```{r}
+f0_slopes |>
+  group_by(modality, voice_type) |>
+  summarise(
+    n = n(),
+    mean_global = mean(global_slope),
+    mean_final = mean(final_slope),
+    .groups = "drop"
+  )
+```
+
+123*8=984; 37*8=296. According to the paper and the names of token_ids, seems each human voice corresponds to 8 synthetic voices saying the same cotent. For example:
+
+human: "vef_03397_00280279767" Synthetic: "Diff-vef_03397_00280279767-vef_02484_0014917947"
+
+Therefore, try to annotate each audio with source token, so we know which synthetic audios correspond to the same human voice
+
+```{r}
+f0_slopes <- f0_slopes |>
+  mutate(
+    source_token = str_extract(
+      token_id,
+      "ve[fm]_[0-9]{5}_[0-9]{11}"
+    )
+  )
+```
+
+check: each source token has 9 audios (1+8), there are 160 source tokens in total. 9*160=1440
+
+```{r}
+f0_slopes |>
+  count(modality, source_token)
+```
+
+then create a long table
+
+```{r}
+f0_long <- f0_slopes |>
+  pivot_longer(
+    cols = c(global_slope, final_slope),
+    names_to = "slope_type",
+    values_to = "slope"
+  )
+
+```
+
+Make a plot to compare original slope across voice_type, slope_type and modality
+
+```{r}
+ggplot(
+  f0_long,
+  aes(x = voice_type, y = slope, fill = voice_type)
+) +
+  geom_violin(
+    alpha = 0.4,
+    trim = FALSE
+  ) +
+  geom_boxplot(
+    width = 0.15,
+    alpha = 0.6,
+    outlier.shape = NA
+  ) +
+  facet_grid(
+    slope_type ~ modality,
+    scales = "free_y"
+  ) +
+  labs(
+    x = "Speech source",
+    y = "F0 slope (semitones / normalized time)",
+    title = "F0 slopes by speech source and sentence modality"
+  ) +
+  theme_light() +
+  theme(
+    legend.position = "none"
+  )
+```
+
+Plot the original distribution to see if Gaussian is suitable for analysis
+
+```{r}
+ggplot(
+  f0_long,
+  aes(x = slope)
+) +
+  geom_histogram(
+    bins = 35,
+    fill = "steelblue",
+    colour = "white"
+  ) +
+  facet_grid(
+    slope_type ~ modality + voice_type,
+    scales = "free"
+  ) +
+  labs(
+    x = "F0 slope",
+    y = "Count",
+    title = "Distribution of F0 slopes"
+  ) +
+  theme_light()
+```
+
+there seem to be some problems with human interrogative... not enough data. We can discuss this in the report.
+
+## Fit bayesian model for global slope
+
+```{r}
+#set reference levels first
+f0_slopes <- f0_slopes |>
+  mutate(
+    voice_type = relevel(
+      factor(voice_type),
+      ref = "human"
+    ),
+
+    modality = relevel(
+      factor(modality),
+      ref = "declarative"
+    ),
+
+    source_token = factor(source_token)
+  )
+```
+
+set weak priors, as Daniel wrote in methods
+
+```{r}
+library(brms)
+
+priors_global <- c(
+  prior(normal(-5, 10), class = "Intercept"), 
+
+  prior(normal(0, 5), class = "b"),  # b: fixed-effects coefficients
+
+  prior(exponential(0.2), class = "sd"), #sd: random effects' standard deviation
+
+  prior(exponential(0.2), class = "sigma")
+)
+```
+fit the model for global_F0
+```{r}
+fit_global <- brm(
+  formula = global_slope ~
+    voice_type * modality +
+    (1 | source_token), #optional random slope for source token, because each set of 8+1 audios might be highly correlated
+
+  data = f0_slopes,
+
+  family = gaussian(),
+
+  prior = priors_global,
+
+  chains = 4,
+  iter = 2000,
+  warmup = 1000,
+  cores = 4,
+  file='cache/Global_F0',
+  seed = 123
+)
+```
+```{r}
+summary(fit_global)
+```
+
+interpretations:
+1. synthetic declarative has flatter slope than human declarative (voice_typesynthetic)
+2. human interrogative has sharper slope than human interrogative (modalityinterrogative)
+3. (synthetic-human) in interrogative condition -  (synthetic-human) in declarative condition = -1.32 (voice_typesynthetic:modalityinterrogative), which means in declarative, the difference between synthetic and human is bigger (check the plots in later parts if this is a bit confusing)
+
+get posterior draws
+```{r}
+library(posterior)
+
+draws <- as_draws_df(fit_global)
+contrasts <- data.frame(
+  synthetic_vs_human_declarative =
+    draws[["b_voice_typesynthetic"]],
+
+  synthetic_vs_human_interrogative =
+    draws[["b_voice_typesynthetic"]] +
+    draws[["b_voice_typesynthetic:modalityinterrogative"]],
+
+  interrogative_vs_declarative_human =
+    draws[["b_modalityinterrogative"]],
+
+  interrogative_vs_declarative_synthetic =
+    draws[["b_modalityinterrogative"]] +
+    draws[["b_voice_typesynthetic:modalityinterrogative"]]
+)
+contrast_summary <- data.frame(
+  contrast = names(contrasts),  #get column names
+
+  mean = sapply(contrasts, mean), #get the mean for each column
+
+  lower = sapply(
+    contrasts,
+    quantile,
+    probs = 0.025
+  ),
+
+  upper = sapply(
+    contrasts,
+    quantile,
+    probs = 0.975
+  )
+)
+
+print(contrast_summary)
+```
+
+
+check whether the fitted gaussian is close to the original data distribution...
+looks good
+```{r}
+pp_check(fit_global, ndraws = 100)
+```
+
+Since most slopes are negative, would that affect model fitting? We could consider discuss this in the report (not sure). 
+
+some plots
+```{r}
+library(bayesplot)
+
+mcmc_areas(
+  as.array(fit_global),
+  pars = c(
+    "b_Intercept",
+    "b_voice_typesynthetic",
+    "b_modalityinterrogative",
+    "b_voice_typesynthetic:modalityinterrogative"
+  ),
+  prob = 0.95
+)
+```
+
+some more plots
+```{r}
+effects_global <- conditional_effects(
+  fit_global,
+  effects = "modality:voice_type",
+  robust = FALSE,
+  prob = 0.95
+)
+
+plot(effects_global, plot = FALSE)[[1]]
+```
+posterior estimates (predict slopes based on betas)
+```{r}
+draws <- draws |> 
+  mutate(
+    human_declarative = b_Intercept,
+    synthetic_declarative = b_Intercept + b_voice_typesynthetic,
+    human_interrogative = b_Intercept + b_modalityinterrogative,
+    synthetic_interrogative = b_Intercept + b_voice_typesynthetic +
+      b_modalityinterrogative +
+      `b_voice_typesynthetic:modalityinterrogative`
+  )
+
+draws_long <- draws |>
+  select(
+    human_declarative, synthetic_declarative,
+    human_interrogative, synthetic_interrogative
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = c("voice_type", "modality"),
+    names_sep = "_",
+    values_to = "slope"
+  )
+
+```
+
+summary of predicted slopes for 4 conditions 
+```{r}
+posterior_summary <- draws_long |>
+  group_by(voice_type, modality) |>
+  summarise(
+    posterior_mean = mean(slope),
+    lower = quantile(slope, 0.025),
+    upper = quantile(slope, 0.975),
+    .groups = "drop"
+  )
+posterior_summary
+```
+get the original summary of slopes for 4 conditions
+```{r}
+observed_summary <- f0_slopes |>
+  group_by(voice_type, modality) |>
+  summarise(
+    n = n(),
+    observed_mean = mean(global_slope),
+    observed_sd = sd(global_slope),
+    .groups = "drop"
+  )
+observed_summary
+```
+
+compare the predicted and original slopes
+```{r}
+comparison <- observed_summary |>
+  left_join(
+    posterior_summary,
+    by = c("voice_type", "modality")
+  ) |>
+  mutate(
+    difference = posterior_mean - observed_mean
+  )
+
+comparison
+```
+## Fit bayesian model for final slope
+
+all steps are the same
+
+make prior range wider
+```{r}
+
+priors_final <- c(
+  prior(normal(0, 30), class = "Intercept"), 
+
+  prior(normal(0, 10), class = "b"),  # b: fixed-effects coefficients
+
+  prior(exponential(0.05), class = "sd"),  #as lambda for exponential becomes smaller, allows higher sd and sigma
+
+  prior(exponential(0.05), class = "sigma")
+)
+```
+
+fit model
+```{r}
+fit_final <- brm(
+  formula = final_slope ~
+    voice_type * modality +
+    (1 | source_token), #optional random slope for source token, because each set of 8+1 audios might be highly correlated
+
+  data = f0_slopes,
+
+  family = gaussian(),
+
+  prior = priors_final,
+
+  chains = 4,
+  iter = 2000,
+  warmup = 1000,
+  cores = 4,
+  file='cache/Final_F0',
+  seed = 123
+)
+```
+```{r}
+summary(fit_final)
+```
+```{r}
+library(posterior)
+
+draws_final <- as_draws_df(fit_final)
+contrasts_final <- data.frame(
+  synthetic_vs_human_declarative =
+    draws_final[["b_voice_typesynthetic"]],
+
+  synthetic_vs_human_interrogative =
+    draws_final[["b_voice_typesynthetic"]] +
+    draws_final[["b_voice_typesynthetic:modalityinterrogative"]],
+
+  interrogative_vs_declarative_human =
+    draws_final[["b_modalityinterrogative"]],
+
+  interrogative_vs_declarative_synthetic =
+    draws_final[["b_modalityinterrogative"]] +
+    draws_final[["b_voice_typesynthetic:modalityinterrogative"]]
+)
+contrast_summary_final <- data.frame(
+  contrast = names(contrasts_final),  #get column names
+
+  mean = sapply(contrasts_final, mean), #get the mean for each column
+
+  lower = sapply(
+    contrasts_final,
+    quantile,
+    probs = 0.025
+  ),
+
+  upper = sapply(
+    contrasts_final,
+    quantile,
+    probs = 0.975
+  )
+)
+
+print(contrast_summary_final)
+```
+oops...the original distribution might be the sum of 2 different normal distributions?
+```{r}
+pp_check(fit_final, ndraws = 100)
+```
+```{r}
+
+mcmc_areas(
+  as.array(fit_final),
+  pars = c(
+    "b_Intercept",
+    "b_voice_typesynthetic",
+    "b_modalityinterrogative",
+    "b_voice_typesynthetic:modalityinterrogative"
+  ),
+  prob = 0.95
+)
+```
+```{r}
+effects_final <- conditional_effects(
+  fit_final,
+  effects = "modality:voice_type",
+  robust = FALSE,
+  prob = 0.95
+)
+
+plot(effects_final, plot = FALSE)[[1]]
+```
+
+
+```{r}
+draws_final <- draws_final |> 
+  mutate(
+    human_declarative = b_Intercept,
+    synthetic_declarative = b_Intercept + b_voice_typesynthetic,
+    human_interrogative = b_Intercept + b_modalityinterrogative,
+    synthetic_interrogative = b_Intercept + b_voice_typesynthetic +
+      b_modalityinterrogative +
+      `b_voice_typesynthetic:modalityinterrogative`
+  )
+
+draws_final_long <- draws_final |>
+  select(
+    human_declarative, synthetic_declarative,
+    human_interrogative, synthetic_interrogative
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = c("voice_type", "modality"),
+    names_sep = "_",
+    values_to = "slope"
+  )
+```
+
+
+
+summary of predicted slopes for 4 conditions 
+```{r}
+posterior_summary_final <- draws_final_long |>
+  group_by(voice_type, modality) |>
+  summarise(
+    posterior_mean = mean(slope),
+    lower = quantile(slope, 0.025),
+    upper = quantile(slope, 0.975),
+    .groups = "drop"
+  )
+posterior_summary_final
+```
+get the original summary of slopes for 4 conditions
+```{r}
+observed_summary_final <- f0_slopes |>
+  group_by(voice_type, modality) |>
+  summarise(
+    n = n(),
+    observed_mean = mean(final_slope),
+    observed_sd = sd(final_slope),
+    .groups = "drop"
+  )
+observed_summary_final
+```
+
+compare the predicted and original slopes
+```{r}
+comparison_final <- observed_summary_final |>
+  left_join(
+    posterior_summary_final,
+    by = c("voice_type", "modality")
+  ) |>
+  mutate(
+    difference = posterior_mean - observed_mean
+  )
+
+comparison_final
+```
+
+## Compare the results of Global F0 and Final F0
+
+combine the results into one table
+```{r}
+comparison_all <- bind_rows(
+  comparison |> mutate(slope_type = "Global"),
+  comparison_final |> mutate(slope_type = "Final")
+)
+```
+
+plot slope predictions
+```{r}
+ggplot(
+  comparison_all,
+  aes(
+    x = modality,
+    y = posterior_mean,
+    colour = voice_type,
+    group = voice_type
+  )
+) +
+  geom_line() +
+  geom_point(size = 3) +
+  geom_errorbar(
+    aes(ymin = lower, ymax = upper),
+    width = 0.1
+  ) +
+  facet_wrap(~ slope_type) +
+  labs(
+    x = "Modality",
+    y = "F0 slope (ST / normalized time)",
+    colour = "Voice type"
+  ) +
+  theme_minimal()
+```
+combine posterior contrast results into one table
+```{r}
+contrast_all <- bind_rows(
+  contrast_summary |> mutate(slope_type = "Global"),
+  contrast_summary_final |> mutate(slope_type = "Final")
+)
+```
+
+plot comparison between posterior contrasts
+```{r}
+ggplot(
+  contrast_all,
+  aes(
+    x = mean,
+    y = contrast,
+    colour = slope_type
+  )
+) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    colour = "grey50"
+  ) +
+  geom_errorbar(
+    aes(xmin = lower, xmax = upper),
+    orientation = "y",
+    width = 0.15,
+    position = position_dodge(width = 0.5)
+  ) +
+  geom_point(
+    size = 3,
+    position = position_dodge(width = 0.5)
+  ) +
+  labs(
+    x = "Posterior mean difference (95% CrI)",
+    y = NULL,
+    colour = "Slope type"
+  ) +
+  theme_minimal()
+```
+
