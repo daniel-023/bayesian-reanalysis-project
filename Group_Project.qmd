@@ -107,7 +107,7 @@ f0_slopes <- f0_slopes |>
   )
 ```
 
-check: each source token has 9 audios (1+8), there are 160 source tokens in total. 9*160=1440
+check: each source token has 9 audios (1+8), there are 160 source tokens in total. 9\*160=1440
 
 ```{r}
 f0_slopes |>
@@ -218,7 +218,9 @@ priors_global <- c(
   prior(exponential(0.2), class = "sigma")
 )
 ```
+
 fit the model for global_F0
+
 ```{r}
 fit_global <- brm(
   formula = global_slope ~
@@ -239,16 +241,15 @@ fit_global <- brm(
   seed = 123
 )
 ```
+
 ```{r}
 summary(fit_global)
 ```
 
-interpretations:
-1. synthetic declarative has flatter slope than human declarative (voice_typesynthetic)
-2. human interrogative has sharper slope than human interrogative (modalityinterrogative)
-3. (synthetic-human) in interrogative condition -  (synthetic-human) in declarative condition = -1.32 (voice_typesynthetic:modalityinterrogative), which means in declarative, the difference between synthetic and human is bigger (check the plots in later parts if this is a bit confusing)
+interpretations: 1. synthetic declarative has flatter slope than human declarative (voice_typesynthetic) 2. human interrogative has sharper slope than human interrogative (modalityinterrogative) 3. (synthetic-human) in interrogative condition - (synthetic-human) in declarative condition = -1.32 (voice_typesynthetic:modalityinterrogative), which means in declarative, the difference between synthetic and human is bigger (check the plots in later parts if this is a bit confusing)
 
 get posterior draws
+
 ```{r}
 library(posterior)
 
@@ -289,16 +290,20 @@ contrast_summary <- data.frame(
 print(contrast_summary)
 ```
 
+check whether the fitted gaussian is close to the original data distribution... looks good
 
-check whether the fitted gaussian is close to the original data distribution...
-looks good
 ```{r}
 pp_check(fit_global, ndraws = 100)
 ```
 
-Since most slopes are negative, would that affect model fitting? We could consider discuss this in the report (not sure). 
+Since most slopes are negative, would that affect model fitting? We could consider discuss this in the report (not sure).
 
 some plots
+
+```{r}
+mcmc_trace(fit_global, regex_pars = "^b_|sigma|sd_")
+```
+
 ```{r}
 library(bayesplot)
 
@@ -315,6 +320,7 @@ mcmc_areas(
 ```
 
 some more plots
+
 ```{r}
 effects_global <- conditional_effects(
   fit_global,
@@ -325,7 +331,9 @@ effects_global <- conditional_effects(
 
 plot(effects_global, plot = FALSE)[[1]]
 ```
+
 posterior estimates (predict slopes based on betas)
+
 ```{r}
 draws <- draws |> 
   mutate(
@@ -351,7 +359,8 @@ draws_long <- draws |>
 
 ```
 
-summary of predicted slopes for 4 conditions 
+summary of predicted slopes for 4 conditions
+
 ```{r}
 posterior_summary <- draws_long |>
   group_by(voice_type, modality) |>
@@ -363,7 +372,9 @@ posterior_summary <- draws_long |>
   )
 posterior_summary
 ```
+
 get the original summary of slopes for 4 conditions
+
 ```{r}
 observed_summary <- f0_slopes |>
   group_by(voice_type, modality) |>
@@ -377,6 +388,7 @@ observed_summary
 ```
 
 compare the predicted and original slopes
+
 ```{r}
 comparison <- observed_summary |>
   left_join(
@@ -389,11 +401,13 @@ comparison <- observed_summary |>
 
 comparison
 ```
+
 ## Fit bayesian model for final slope
 
 all steps are the same
 
 make prior range wider
+
 ```{r}
 
 priors_final <- c(
@@ -408,6 +422,7 @@ priors_final <- c(
 ```
 
 fit model
+
 ```{r}
 fit_final <- brm(
   formula = final_slope ~
@@ -428,9 +443,11 @@ fit_final <- brm(
   seed = 123
 )
 ```
+
 ```{r}
 summary(fit_final)
 ```
+
 ```{r}
 library(posterior)
 
@@ -470,10 +487,17 @@ contrast_summary_final <- data.frame(
 
 print(contrast_summary_final)
 ```
+
 oops...the original distribution might be the sum of 2 different normal distributions?
+
 ```{r}
 pp_check(fit_final, ndraws = 100)
 ```
+
+```{r}
+mcmc_trace(fit_final, regex_pars = "^b_|sigma|sd_")
+```
+
 ```{r}
 
 mcmc_areas(
@@ -487,6 +511,7 @@ mcmc_areas(
   prob = 0.95
 )
 ```
+
 ```{r}
 effects_final <- conditional_effects(
   fit_final,
@@ -497,7 +522,6 @@ effects_final <- conditional_effects(
 
 plot(effects_final, plot = FALSE)[[1]]
 ```
-
 
 ```{r}
 draws_final <- draws_final |> 
@@ -523,9 +547,8 @@ draws_final_long <- draws_final |>
   )
 ```
 
+summary of predicted slopes for 4 conditions
 
-
-summary of predicted slopes for 4 conditions 
 ```{r}
 posterior_summary_final <- draws_final_long |>
   group_by(voice_type, modality) |>
@@ -537,7 +560,9 @@ posterior_summary_final <- draws_final_long |>
   )
 posterior_summary_final
 ```
+
 get the original summary of slopes for 4 conditions
+
 ```{r}
 observed_summary_final <- f0_slopes |>
   group_by(voice_type, modality) |>
@@ -551,6 +576,7 @@ observed_summary_final
 ```
 
 compare the predicted and original slopes
+
 ```{r}
 comparison_final <- observed_summary_final |>
   left_join(
@@ -567,6 +593,7 @@ comparison_final
 ## Compare the results of Global F0 and Final F0
 
 combine the results into one table
+
 ```{r}
 comparison_all <- bind_rows(
   comparison |> mutate(slope_type = "Global"),
@@ -575,6 +602,7 @@ comparison_all <- bind_rows(
 ```
 
 plot slope predictions
+
 ```{r}
 ggplot(
   comparison_all,
@@ -599,7 +627,9 @@ ggplot(
   ) +
   theme_minimal()
 ```
+
 combine posterior contrast results into one table
+
 ```{r}
 contrast_all <- bind_rows(
   contrast_summary |> mutate(slope_type = "Global"),
@@ -608,6 +638,7 @@ contrast_all <- bind_rows(
 ```
 
 plot comparison between posterior contrasts
+
 ```{r}
 ggplot(
   contrast_all,
@@ -639,4 +670,3 @@ ggplot(
   ) +
   theme_minimal()
 ```
-
