@@ -1,13 +1,32 @@
 ---
 title: "Group_Project"
-format: html
+format: pdf
 editor: visual
 ---
 
-## Data Preparation
+## Method
+
+### Open Research statement
+
+The research compendium for this study, including the data and R code, is available at https://github.com/daniel-023/bayesian-reanalysis-project. The compendium is organised as follows:
+
+- The `data/` folder contains two CSV files, `Ven_Declaratives_data.csv` and `Ven_Interrogatives_data.csv`, obtained from Santos and San Segundo (2026). These datasets contain F0 measurements for human and synthetic Venezuelan Spanish speech in declarative and interrogative sentences. The files are combined and processed in the analysis to calculate global and sentence-final F0 slopes for each utterance.
+
+- The `cache/` folder contains the saved outputs of the two Bayesian regression models (`Global_F0` and `Final_F0`) fitted using the `brms` package. These cached models allow the analyses to be reproduced without refitting the models again every time.
+
+- The analysis file, `Group_Project.qmd`, contains the R code for data preparation, descriptive statistics, Bayesian model fitting, posterior analysis, model diagnostics, and visualization. Running this file reproduces the analyses and figures presented in this report.
+
+## Data
+
+### Read the process the data
+
+The original data is split into two different files, one per sentence modality, so we bind them into one dataset first.
 
 ```{r}
 library(tidyverse)
+library(brms)
+library(posterior)
+library(bayesplot)
 
 theme_set(theme_light())
 
@@ -28,7 +47,7 @@ f0_raw <- bind_rows(decl, inter)
 
 ```
 
-check conditions
+Since the raw dataset contains multiple F0 measurements at different time points for each audio token and our unit of analysis is audio token, we merge the data for the same audio token into one single row and check the sample size for each group.
 
 ```{r}
 f0_raw |>
@@ -36,11 +55,13 @@ f0_raw |>
   count(modality, voice_type)
 ```
 
-### Slope Calculation
+We found that the sample size for human interrogatives is markedly smaller than those of other groups. This may introduce greater uncertainty into our model.
+
+Then we need to obtain global F0 slope and final F0 slope for each audio.
 
 $$
 F0_i = \beta_0 + \beta_1 time_i + \epsilon_i
-$$ Define a function to calculate slopes
+$$ We build a linear model to calculate slopes, and
 
 ```{r}
 #this function takes in a list of time points and a list of f0 points. "model" records 3 variables: beta0, beta1 and epsilon. We only need beta1 (slope), so return "coef(model)[2]"
@@ -51,13 +72,13 @@ get_slope <- function(time, f0) {
 }
 ```
 
-generate a table that summarizes slopes for all audios
+generate a table that summarizes slopes for all audios.
 
 ```{r}
 f0_slopes <- f0_raw |>
   group_by(
     modality,
-    token_id, #each audio has an unique token_id
+    token_id, #each audio has a unique token_id
     voice_type,
     model
   ) |>
@@ -78,7 +99,7 @@ f0_slopes <- f0_raw |>
   )
 ```
 
-a quick look at the slope table
+Let's take a quick look at the table.
 
 ```{r}
 f0_slopes |>
@@ -91,11 +112,11 @@ f0_slopes |>
   )
 ```
 
-123*8=984; 37*8=296. According to the paper and the names of token_ids, seems each human voice corresponds to 8 synthetic voices saying the same cotent. For example:
+So far, we have completed the conversion from time-point-level data to token_level data and obtained all the required independent and dependent variables.
 
-human: "vef_03397_00280279767" Synthetic: "Diff-vef_03397_00280279767-vef_02484_0014917947"
+However, when examining the counts of human and synthetic utterances, we found that 123\*8=984=984 and 37\*8=296=296. According to the paper and the names of token_ids, it seems that each human voice corresponds to 8 synthetic voices with identical content. For instance: human utterance is labelled "vef_03397_00280279767" while its synthetic counterparts are "Diff-vef_03397_00280279767-vef_02484_0014917947". In other words, there exist a hierarchical data structure in which 9 audios share the same content and may exibit similar F0 metrics. This with-group correlation violates independence assumption and must be accounted for during statistical modelling.
 
-Therefore, try to annotate each audio with source token, so we know which synthetic audios correspond to the same human voice
+Therefore, we try to annotate each audio with source token by extracting shared identifier. This allows us to identify which synthetic utterances correspond to the same human voice.
 
 ```{r}
 f0_slopes <- f0_slopes |>
@@ -107,14 +128,18 @@ f0_slopes <- f0_slopes |>
   )
 ```
 
-check: each source token has 9 audios (1+8), there are 160 source tokens in total. 9*160=1440
+Then we check the grouping structure and confirm the number of utterances for each source token.
 
 ```{r}
 f0_slopes |>
   count(modality, source_token)
 ```
 
-then create a long table
+Each source token has 9 audios (1+8), and there are 160 (=123+37) source tokens in total. 9\*160=1440 (total observations). The result is consistent with our speculation regarding the grouping structure.
+
+### Descriptive statistics
+
+We reshape the data from wide to long format for data visualisation.
 
 ```{r}
 f0_long <- f0_slopes |>
@@ -126,7 +151,7 @@ f0_long <- f0_slopes |>
 
 ```
 
-Make a plot to compare original slope across voice_type, slope_type and modality
+We use violin plot to present estimated probability density and boxplot to showcase central tendency and dispersion of the data.
 
 ```{r}
 ggplot(
@@ -157,33 +182,88 @@ ggplot(
   )
 ```
 
-Plot the original distribution to see if Gaussian is suitable for analysis
+::: {}
+Figure 1. Global/final F0 slopes by voice type and sentence modality
+:::
+
+Key findings of Figure 1:
+
+1.  For global slope, synthetic speech shows a flatter falling trend than human speech;
+2.  For global slope, human and synthetic utterances exhibit similar distributions in declarative sentences but marked differences in interrogative sentences, which signifies potential interaction effect.
+3.  For final slope, declarative sentences present more pronounced final F0 decline.
+4.  For final slope, human and synthetic utterances have similar median values in both declarative and interrogative sentences.
+
+Plot histogram to present probability density distribution of F0 slope and to preliminarily assess if Gaussian is suitable for analysis.
 
 ```{r}
 ggplot(
   f0_long,
-  aes(x = slope)
+  aes(x = slope, y = after_stat(density))
 ) +
   geom_histogram(
-    bins = 35,
+    bins = 20,
     fill = "steelblue",
     colour = "white"
   ) +
-  facet_grid(
-    slope_type ~ modality + voice_type,
-    scales = "free"
+  facet_wrap(
+    vars(slope_type, modality, voice_type),
+    scales = "free",
+    ncol = 4
   ) +
   labs(
     x = "F0 slope",
-    y = "Count",
-    title = "Distribution of F0 slopes"
+    y = "Probability density",
+    title = "Distribution of F0 slopes across experimental conditions"
   ) +
   theme_light()
 ```
 
-there seem to be some problems with human interrogative... not enough data. We can discuss this in the report.
+::: {}
+Figure 2. Probability density distribution of F0 slope across experimental conditions
+:::
 
-## Fit bayesian model for global slope
+From Figure 2, we observe that for the global F0 slope, most experimental conditions exhibit a bell-shaped distribution, so Gaussian model may be applied for analysis. However, for the final F0 slope, interrogative sentences do not display a clear unimodal distribution. We can verify this by subsequent Posterior Predictive Checks.
+
+## 4 Regression Modelling
+
+We will fit two Bayesian regression models with brms, one for the outcome of global F0 slope and another one for the outcome of final F0 slope, both modelled with a Gaussian family. As predictors, we include voice type (human vs synthetic) and sentence modality (declarative vs interrogative), and an interaction between the two. And we also include a random intercept for the source token. Both predictors are categorical and manually coded with the reference level set to human and declarative respectively. We fit the model with 4 chains and 2000 iteration per chain, of which half for warm-up. Here is the model mathematical formula.
+
+$$
+y_i \sim \mathcal{N}(\mu_i, \sigma^2)
+$$
+
+$$
+\mu_i = \beta_0 + \beta_1 S_i + \beta_2 M_i
++ \beta_3 S_i M_i + u_{j[i]}
+$$
+
+$$
+u_j \sim \mathcal{N}(0, \tau^2)
+$$
+
+where:
+
+•⁠ ⁠$y_i$: the global F0 slope of observation $i$.
+
+•⁠ ⁠$S_i$: voice type (0 = human, 1 = synthetic).
+
+•⁠ ⁠$M_i$: modality (0 = declarative, 1 = interrogative).
+
+•⁠ ⁠$\beta_0$: population-level intercept.
+
+•⁠ ⁠$\beta_1$: effect of voice type in declarative speech.
+
+•⁠ ⁠$\beta_2$: effect of modality in human speech.
+
+•⁠ ⁠$\beta_3$: interaction between voice type and modality.
+
+•⁠ ⁠$u_{j[i]}$: random intercept for the source token associated with observation $i$.
+
+•⁠ ⁠$\tau$: standard deviation of the random intercepts.
+
+•⁠ ⁠$\sigma$: residual standard deviation.
+
+We first fit a Bayesian model for global F0 slope and define its reference levels.
 
 ```{r}
 #set reference levels first
@@ -203,10 +283,10 @@ f0_slopes <- f0_slopes |>
   )
 ```
 
-set weak priors, as Daniel wrote in methods
+Then we set weak priors for Intercept, fixed-effects coefficients, random effects' standard deviation, to allow observed data to have a greater impact on the posterior distribution.
 
 ```{r}
-library(brms)
+
 
 priors_global <- c(
   prior(normal(-5, 10), class = "Intercept"), 
@@ -218,12 +298,14 @@ priors_global <- c(
   prior(exponential(0.2), class = "sigma")
 )
 ```
-fit the model for global_F0
+
+We fit the Beyesian multilevel Gaussian regression model for global F0 slope. As noted earlier, each source token has nine utterances with the same content, so we set random intercept for each source token.
+
 ```{r}
 fit_global <- brm(
   formula = global_slope ~
     voice_type * modality +
-    (1 | source_token), #optional random slope for source token, because each set of 8+1 audios might be highly correlated
+    (1 | source_token), #optional random intercept for source token, because each set of 8+1 audios might be highly correlated
 
   data = f0_slopes,
 
@@ -239,19 +321,23 @@ fit_global <- brm(
   seed = 123
 )
 ```
+
+Let's take a quick look at the summary.
+
 ```{r}
 summary(fit_global)
 ```
 
-interpretations:
-1. synthetic declarative has flatter slope than human declarative (voice_typesynthetic)
-2. human interrogative has sharper slope than human interrogative (modalityinterrogative)
-3. (synthetic-human) in interrogative condition -  (synthetic-human) in declarative condition = -1.32 (voice_typesynthetic:modalityinterrogative), which means in declarative, the difference between synthetic and human is bigger (check the plots in later parts if this is a bit confusing)
+Key findings:
 
-get posterior draws
+1.  The model converged. R-hat statistics are equal to 1. Bulk and tail ESS are sufficient.
+2.  Synthetic Declarative has flatter slope than Human Declarative.
+3.  Human Interrogative has steeper slope than Human Declarative.
+4.  (synthetic-human) in interrogative condition - (synthetic-human) in declarative condition = -1.32. The small difference cannot well support interaction effect now.
+
+Let's get posterior draws and posterior contrasts to check more between-condition differences.
+
 ```{r}
-library(posterior)
-
 draws <- as_draws_df(fit_global)
 contrasts <- data.frame(
   synthetic_vs_human_declarative =
@@ -289,19 +375,31 @@ contrast_summary <- data.frame(
 print(contrast_summary)
 ```
 
+Key findings:
 
-check whether the fitted gaussian is close to the original data distribution...
-looks good
+1.  As for voice type effect, in declarative sentences, synthetic utterance has less steep F0 decline while in interrogative sentences, there is no clear evidence of a difference.
+2.  As for modality effect, in both human and synthetic utterances, interrogative sentences exhibit steeper F0 decline.
+3.  Interaction effect still cannot be determined.
+
+Next we need model fit and MCMC convergence to check whether the fitted Gaussian is close to the original data distribution.
+
 ```{r}
 pp_check(fit_global, ndraws = 100)
 ```
 
-Since most slopes are negative, would that affect model fitting? We could consider discuss this in the report (not sure). 
+::: {}
+Figure 3. Posterior predictive check plot of global F0 slope model
+:::
 
-some plots
 ```{r}
-library(bayesplot)
+mcmc_trace(fit_global, regex_pars = "^b_|sigma|sd_")
+```
 
+::: {}
+Figure 4. MCMC trace plot of the global F0 slope model
+:::
+
+```{r}
 mcmc_areas(
   as.array(fit_global),
   pars = c(
@@ -314,7 +412,14 @@ mcmc_areas(
 )
 ```
 
-some more plots
+::: {}
+Figure 5. Posterior density plot of global F0 slope model
+:::
+
+The model presents satisfactory MCMC convergence. The posterior predictive check captures the overall distributional characteristics of the observed data and posterior distributions look good as well.
+
+Then we get to visualize the model estimates.
+
 ```{r}
 effects_global <- conditional_effects(
   fit_global,
@@ -325,7 +430,27 @@ effects_global <- conditional_effects(
 
 plot(effects_global, plot = FALSE)[[1]]
 ```
-posterior estimates (predict slopes based on betas)
+
+::: {}
+Figure 6. Conditional effects plot of modality and voice type on global F0 slope
+:::
+
+The plot exhibits an overall downward F0 trend. In declarative sentences, synthetic utterances show less steep F0 decline while in interrogative sentences, the estimates are nearly identical. Regardless of whether utterances are human or synthetic, interrogative sentences consistently exhibit a steeper overall F0 decline.
+
+Then we calculate posterior estimates of the coefficients to support subsequent contrasts and visualisation. The calculation is as follows:
+
+$$
+\begin{aligned}
+\mu_{\text{Human, Decl}} &= \beta_0 \\
+\mu_{\text{Synthetic, Decl}} &= \beta_0 + \beta_1 \\
+\mu_{\text{Human, Interro}} &= \beta_0 + \beta_2 \\
+\mu_{\text{Synthetic, Interro}} &= \beta_0 + \beta_1
++ \beta_2 + \beta_3
+\end{aligned}
+$$
+
+And we also reshape the data from wide to long format to facilitate summarisation.
+
 ```{r}
 draws <- draws |> 
   mutate(
@@ -351,7 +476,8 @@ draws_long <- draws |>
 
 ```
 
-summary of predicted slopes for 4 conditions 
+Here is the summary of predicted slopes for 4 experimental conditions.
+
 ```{r}
 posterior_summary <- draws_long |>
   group_by(voice_type, modality) |>
@@ -363,7 +489,11 @@ posterior_summary <- draws_long |>
   )
 posterior_summary
 ```
-get the original summary of slopes for 4 conditions
+
+Next, we try to get comparison of observed and model-estimated means.
+
+We calculate observed means first.
+
 ```{r}
 observed_summary <- f0_slopes |>
   group_by(voice_type, modality) |>
@@ -376,7 +506,8 @@ observed_summary <- f0_slopes |>
 observed_summary
 ```
 
-compare the predicted and original slopes
+Then we compare observed and estimated means.
+
 ```{r}
 comparison <- observed_summary |>
   left_join(
@@ -389,11 +520,13 @@ comparison <- observed_summary |>
 
 comparison
 ```
-## Fit bayesian model for final slope
 
-all steps are the same
+In each group, the observed and posterior means are close to each other, which means that the model has captured the central tendency. Moreover, based on the standard deviation, interrogative sentences have greater between-token variability in global F0 slopes.
 
-make prior range wider
+The above describes the statistical modelling for the global F0 slope. Using the same approach, we then fit a Bayesian model for the final F0 slope. The analysis follows the same procedure, with additonal notes provided for any divergent steps.
+
+Unlike the model for the global F0 slope, we specify wider priors for the final F0 slope.
+
 ```{r}
 
 priors_final <- c(
@@ -407,7 +540,8 @@ priors_final <- c(
 )
 ```
 
-fit model
+Then we fit the model.
+
 ```{r}
 fit_final <- brm(
   formula = final_slope ~
@@ -428,12 +562,18 @@ fit_final <- brm(
   seed = 123
 )
 ```
+
+Here is the summary for model fitting.
+
 ```{r}
 summary(fit_final)
 ```
-```{r}
-library(posterior)
 
+Compared with the model for the global F0 slope, we found that final F0 slope model yields no clear evidence of a difference between human and synthetic utterances as 95% Crl contains 0. Furthermore, final F0 decline is steeper in declarative sentences than in interrogative sentences. And, final F0 slope model also returns a wider 95% Crl for interaction effect, indicating greater uncertainty for this effect.
+
+Here comes the posterior contrast.
+
+```{r}
 draws_final <- as_draws_df(fit_final)
 contrasts_final <- data.frame(
   synthetic_vs_human_declarative =
@@ -470,10 +610,27 @@ contrast_summary_final <- data.frame(
 
 print(contrast_summary_final)
 ```
-oops...the original distribution might be the sum of 2 different normal distributions?
+
+95% Crl for both sentence modalities contain 0, providing no clear evidence of the difference in final F0 slopes between human and synthetic utterances. Furthermore, regardless of whether the utterances are human or synthetic, interrogative sentences show a less steep final F0 decline than declarative sentences, contrary to the pattern for the global F0 slope model.
+
 ```{r}
 pp_check(fit_final, ndraws = 100)
 ```
+
+::: {}
+Figure 7. Posterior predictive check plot of final F0 slope model
+:::
+
+The final F0 slope model fails to capture the bimodal pattern of the observed distribution. The Gaussian model may be too simple for this metric. This model limitation reminds us to interpret the results with more caution.
+
+```{r}
+mcmc_trace(fit_final, regex_pars = "^b_|sigma|sd_")
+```
+
+::: {}
+Figure 8. MCMC trace plot of the final F0 slope model
+:::
+
 ```{r}
 
 mcmc_areas(
@@ -487,6 +644,11 @@ mcmc_areas(
   prob = 0.95
 )
 ```
+
+::: {}
+Figure 9. Posterior density plot of final F0 slope model
+:::
+
 ```{r}
 effects_final <- conditional_effects(
   fit_final,
@@ -498,6 +660,11 @@ effects_final <- conditional_effects(
 plot(effects_final, plot = FALSE)[[1]]
 ```
 
+::: {}
+Figure 10. Conditional effects plot of modality and voice type on final F0 slope
+:::
+
+Get the posterior draws.
 
 ```{r}
 draws_final <- draws_final |> 
@@ -523,9 +690,8 @@ draws_final_long <- draws_final |>
   )
 ```
 
+Here is the summary of posterior estimates for four experimental conditions.
 
-
-summary of predicted slopes for 4 conditions 
 ```{r}
 posterior_summary_final <- draws_final_long |>
   group_by(voice_type, modality) |>
@@ -537,7 +703,9 @@ posterior_summary_final <- draws_final_long |>
   )
 posterior_summary_final
 ```
-get the original summary of slopes for 4 conditions
+
+Here is the summary of observed data for four experimental conditions.
+
 ```{r}
 observed_summary_final <- f0_slopes |>
   group_by(voice_type, modality) |>
@@ -550,7 +718,8 @@ observed_summary_final <- f0_slopes |>
 observed_summary_final
 ```
 
-compare the predicted and original slopes
+We then compare the estimated and the observed slopes.
+
 ```{r}
 comparison_final <- observed_summary_final |>
   left_join(
@@ -564,9 +733,12 @@ comparison_final <- observed_summary_final |>
 comparison_final
 ```
 
-## Compare the results of Global F0 and Final F0
+There is larger discrepancies between estimated and observed means, but considering larger standard deviation for final F0 slope, we would say the model still has reasonable capture of central tendency.
 
-combine the results into one table
+Lastly, we need to compare the results of Global F0 and Final F0.
+
+Combine the model results into one table.
+
 ```{r}
 comparison_all <- bind_rows(
   comparison |> mutate(slope_type = "Global"),
@@ -574,7 +746,8 @@ comparison_all <- bind_rows(
 )
 ```
 
-plot slope predictions
+Visualise posterior estimates.
+
 ```{r}
 ggplot(
   comparison_all,
@@ -599,7 +772,15 @@ ggplot(
   ) +
   theme_minimal()
 ```
-combine posterior contrast results into one table
+
+::: {}
+Figure 11. Comparison of posterior estimates for global/final F0 slopes
+:::
+
+This figure clearly shows posterior contrasts across four experimental conditions for 2 models. Further analysis will be presented in the Discussion.
+
+Then we combine posterior contrast results into one table, and
+
 ```{r}
 contrast_all <- bind_rows(
   contrast_summary |> mutate(slope_type = "Global"),
@@ -607,7 +788,8 @@ contrast_all <- bind_rows(
 )
 ```
 
-plot comparison between posterior contrasts
+plot comparison of posterior contrasts.
+
 ```{r}
 ggplot(
   contrast_all,
@@ -640,3 +822,8 @@ ggplot(
   theme_minimal()
 ```
 
+::: {}
+Figure 12. Comparison of posterior contrasts for global/final F0 slopes
+:::
+
+Figure 12 clearly shows the posterior differences across experimental conditions for the two models. Further analysis will be presented in the Discussion.
