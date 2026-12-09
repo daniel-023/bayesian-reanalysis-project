@@ -1,8 +1,20 @@
 ---
-title: "Group_Project"
-format: pdf
+title: "QML 2026 Data Analysis Report"
+author: "GROUP 10"
+format:
+  html: default
+  pdf: default
 editor: visual
 ---
+
+|  |  |
+|----------------------|--------------------------------------------------|
+| Group Project title | Bayesian Re-analysis of F0 Patterns in Venezuelan Spanish Speech |
+| Group members | author: B316101, B316274, B304989, B316081, B312946, B314325 |
+
+## Background
+
+### Research Questions/Hypotheses
 
 ## Method
 
@@ -110,8 +122,8 @@ f0_slopes <- f0_raw |>
   )
 ```
 
-@tbl-slope-summary reports the mean global and sentence-final F0 slopes
-by sentence modality and voice type.
+@tbl-slope-summary reports the mean global and sentence-final F0 slopes by sentence modality and voice type.
+
 ```{r}
 #| label: tbl-slope-summary
 #| tbl-cap: "Mean F0 slopes by sentence modality and voice type. Slopes are expressed in semitones per unit of normalized time."
@@ -131,12 +143,7 @@ f0_slopes |>
   )
 ```
 
-After computing both F0 slopes, we had one row per recording. To identify
-the human and synthetic recordings that share the same linguistic content,
-we extracted the source utterance ID from each recording's `token_id`.
-For example, `vef_03397_00280279767` is the source ID shared by the human
-recording and the synthetic recording
-`Diff-vef_03397_00280279767-vef_02484_0014917947`.
+After computing both F0 slopes, we had one row per recording. To identify the human and synthetic recordings that share the same linguistic content, we extracted the source utterance ID from each recording's `token_id`. For example, `vef_03397_00280279767` is the source ID shared by the human recording and the synthetic recording `Diff-vef_03397_00280279767-vef_02484_0014917947`.
 
 ```{r}
 f0_slopes <- f0_slopes |>
@@ -148,8 +155,7 @@ f0_slopes <- f0_slopes |>
   )
 ```
 
-We then counted the human and synthetic recordings in each matched set,
-defined by sentence modality and source utterance ID.
+We then counted the human and synthetic recordings in each matched set, defined by sentence modality and source utterance ID.
 
 ```{r}
 f0_slopes |>
@@ -158,8 +164,7 @@ f0_slopes |>
   count(human, synthetic, name = "n_sets")
 ```
 
-All 160 matched sets contained one human recording and eight synthetic
-recordings, for a total of 1,440 recordings. 
+All 160 matched sets contained one human recording and eight synthetic recordings, for a total of 1,440 recordings.
 
 ### Descriptive statistics
 
@@ -210,13 +215,12 @@ ggplot(
   )
 ```
 
-
 **Key findings from Figure 1**
 
-1. In declaratives, synthetic utterances had a less negative median global F0 slope than human utterances, indicating a shallower overall F0 decline.
-2. In interrogatives, the median global F0 slopes of human and synthetic utterances were closer together than in declaratives.
-3. For both voice types, median sentence-final F0 slopes were more negative in declaratives and close to zero in interrogatives.
-4. Within each sentence modality, human and synthetic utterances had similar median sentence-final F0 slopes.
+1.  In declaratives, synthetic utterances had a less negative median global F0 slope than human utterances, indicating a shallower overall F0 decline.
+2.  In interrogatives, the median global F0 slopes of human and synthetic utterances were closer together than in declaratives.
+3.  For both voice types, median sentence-final F0 slopes were more negative in declaratives and close to zero in interrogatives.
+4.  Within each sentence modality, human and synthetic utterances had similar median sentence-final F0 slopes.
 
 @fig-f0-slope-histograms shows histogram to present probability density distribution of F0 slope and to preliminarily assess if Gaussian is suitable for analysis.
 
