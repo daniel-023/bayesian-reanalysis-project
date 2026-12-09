@@ -26,7 +26,7 @@ This re-analysis investigates whether human and synthetic speech differ in their
 
 - **RQ1: Effect of speech source** To what extent do human and synthetic speech differ in global F0 slope and sentence-final F0 slope?
 
-  We hypothesise that human speech will exhibit slightly greater magnitudes of global and sentence-final F0 slopes than synthetic speech in both modalities, due to the tendency of sythetic speech to produce smoother F0 contours Santos and San Segundo (2026). 
+  We hypothesise that human speech will exhibit slightly greater magnitudes of global and sentence-final F0 slopes than synthetic speech in both modalities, due to the tendency of sythetic speech to produce smoother F0 contours. 
 
   **Notes:** No matter if it is for global F0 slope or final F0 slope, human speech always has more obvious intonational change than synthetic speech. But the difference is slight. Quantities and ranges of F0 metrics will be added later on.
 
